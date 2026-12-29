@@ -22,16 +22,17 @@ object Parser {
 
     fun parseListing(html: String): ListingPage {
         val doc = Jsoup.parse(html)
-        val works = doc.select("li.work.blurb").map(::parseBlurb)
+        val works = doc.select("li.work.blurb").mapNotNull(::parseBlurb)
         val next = doc.selectFirst("ol.pagination li.next a[href]")?.attr("href")
         return ListingPage(works, next)
     }
 
-    private fun parseBlurb(li: Element): WorkSummary {
+    /** 解析不出作品 id 时返回 null：兜底成 0 会让多条目共用 key，LazyColumn 直接崩溃。 */
+    private fun parseBlurb(li: Element): WorkSummary? {
         val titleEl = li.selectFirst("h4.heading a[href^=\"/works/\"]")
         val id = li.id().removePrefix("work_").toLongOrNull()
             ?: titleEl?.attr("href")?.substringAfter("/works/")?.substringBefore("/")?.toLongOrNull()
-            ?: 0L
+            ?: return null
         return WorkSummary(
             id = id,
             title = titleEl?.text().orEmpty(),

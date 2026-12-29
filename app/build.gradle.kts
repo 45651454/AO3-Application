@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.x45651454.ao3reader"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -74,7 +74,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.savedstate)
     implementation(libs.okhttp)
+    implementation("androidx.browser:browser:1.8.0")
     implementation(libs.jsoup)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)

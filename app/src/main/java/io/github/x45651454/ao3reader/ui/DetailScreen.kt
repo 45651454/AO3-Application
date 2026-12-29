@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,6 +77,7 @@ private val TAG_GROUPS = listOf(
 @Composable
 fun DetailScreen(
     repo: Repo,
+    useWeb: Boolean,
     workId: Long,
     onBack: () -> Unit,
     onRead: () -> Unit,
@@ -85,60 +85,66 @@ fun DetailScreen(
     onOpenTagPicker: (workId: Long, title: String, author: String, rating: String, workTags: List<String>) -> Unit,
 ) {
     var detail by remember { mutableStateOf<WorkDetail?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<Exception?>(null) }
     var reload by remember { mutableStateOf(0) }
     var isFavorite by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(-1f) }
     var favTagNames by remember { mutableStateOf(emptySet<String>()) }
     var savedTags by remember { mutableStateOf(emptyList<String>()) }
     var downloaded by remember { mutableStateOf(false) }
-    var offlineCopy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    LaunchedEffect(workId, reload) {
+    val loader = remember(repo, workId, useWeb) { WorkLoader(repo, workId, useWeb) }
+    LaunchedEffect(loader, reload) {
         error = null
         detail = null
-        offlineCopy = false
         try {
-            // 联网失败时退回下载的本地副本，只够显示标题/作者，但能继续进正文
-            var fellBack = false
-            val d = runCatching { repo.work(workId) }.getOrElse { e ->
-                if (e is CancellationException) throw e
-                val local = withContext(Dispatchers.IO) { repo.db.downloadedWork(workId) }
-                if (local == null) throw e else local.also { fellBack = true }
-            }
-            offlineCopy = fellBack
-            detail = d
-            withContext(Dispatchers.IO) {
+            val local = withContext(Dispatchers.IO) {
                 isFavorite = repo.db.isFavorite(workId)
                 progress = repo.db.progressFor(workId)
                 favTagNames = repo.db.tagFavorites().map { it.name }.toSet()
                 savedTags = repo.db.favoriteTagsFor(workId)
-                downloaded = repo.db.isDownloaded(workId)
+                repo.db.downloadedWork(workId)
             }
+            downloaded = local != null
+            if (local != null) {
+                detail = local
+                if (local.hasMetadata) return@LaunchedEffect
+            }
+            val online = loader.load()
+            if (local != null) {
+                withContext(Dispatchers.IO) { repo.db.backfillMetadata(online) }
+            }
+            detail = online
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            error = e.message ?: "加载失败"
+            if (detail == null) error = e
         }
     }
 
     val toggleTagFavorite: (Tag) -> Unit = { tag ->
         scope.launch {
             val removing = tag.name in favTagNames
-            withContext(Dispatchers.IO) {
-                if (removing) {
-                    repo.db.removeTagFavorite(tag.name)
-                } else {
-                    repo.db.addTagFavorite(tag.name, tag.href)
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    if (removing) {
+                        repo.db.removeTagFavorite(tag.name)
+                    } else {
+                        repo.db.addTagFavorite(tag.name, tag.href)
+                    }
                 }
+            }.isSuccess
+            if (ok) {
+                favTagNames = if (removing) favTagNames - tag.name else favTagNames + tag.name
+                Toast.makeText(
+                    context,
+                    if (removing) "已取消收藏：${tag.name}" else "已收藏标签：${tag.name}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                Toast.makeText(context, "操作失败，请重试", Toast.LENGTH_SHORT).show()
             }
-            favTagNames = if (removing) favTagNames - tag.name else favTagNames + tag.name
-            Toast.makeText(
-                context,
-                if (removing) "已取消收藏：${tag.name}" else "已收藏标签：${tag.name}",
-                Toast.LENGTH_SHORT,
-            ).show()
         }
     }
 
@@ -150,21 +156,17 @@ fun DetailScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             }
-            Text("作品详情", style = MaterialTheme.typography.titleMedium)
+            Text("作品详情", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            detail?.let { work ->
+                DownloadButton(repo, work, downloaded) { downloaded = it }
+            }
         }
 
         val d = detail
         val err = error
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                err != null -> Column(
-                    Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(err)
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { reload++ }) { Text("重试") }
-                }
+                err != null -> WorkErrorActions(err, workId, Modifier.align(Alignment.Center)) { reload++ }
 
                 d == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
 
@@ -184,20 +186,15 @@ fun DetailScreen(
                                     style = MaterialTheme.typography.headlineSmall,
                                 )
                                 RatingBadge(d.rating, Modifier.padding(top = 4.dp))
-                                DownloadButton(
-                                    repo = repo,
-                                    detail = d,
-                                    initiallyDownloaded = downloaded,
-                                )
                             }
                             Text(
                                 "by ${d.author}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (offlineCopy) {
+                            if (!d.hasMetadata) {
                                 Text(
-                                    "离线副本 · 标签和简介需要联网查看",
+                                    "本地正文可读，联网后重新打开此页可补齐标签和简介。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -234,6 +231,7 @@ fun DetailScreen(
                     }
                 }
             }
+            loader.Browser()
         }
 
         if (d != null) {
@@ -249,15 +247,21 @@ fun DetailScreen(
                         .combinedClickable(
                             onClick = {
                                 scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        if (isFavorite) {
-                                            repo.db.removeFavorite(workId)
-                                        } else {
-                                            repo.db.addFavorite(workId, d.title, d.author, rating = d.rating)
+                                    val ok = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            if (isFavorite) {
+                                                repo.db.removeFavorite(workId)
+                                            } else {
+                                                repo.db.addFavorite(workId, d.title, d.author, rating = d.rating)
+                                            }
                                         }
+                                    }.isSuccess
+                                    if (ok) {
+                                        if (isFavorite) savedTags = emptyList()
+                                        isFavorite = !isFavorite
+                                    } else {
+                                        Toast.makeText(context, "操作失败，请重试", Toast.LENGTH_SHORT).show()
                                     }
-                                    if (isFavorite) savedTags = emptyList()
-                                    isFavorite = !isFavorite
                                 }
                             },
                             onLongClickLabel = "按标签收藏",

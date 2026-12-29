@@ -32,25 +32,56 @@ class NsfwFilterTest {
         work(6, ""),
     )
 
+    private fun visible(v: Rating.Visibility) =
+        Rating.filterVisible(works, v).map { it.id }
+
     @Test
-    fun showNsfwReturnsOriginalList() {
-        assertSame(works, Rating.filterVisible(works, showNsfw = true))
+    fun allOnReturnsOriginalList() {
+        assertSame(works, Rating.filterVisible(works, Rating.Visibility()))
     }
 
     @Test
-    fun hideNsfwDropsExplicitAndMature() {
-        val visible = Rating.filterVisible(works, showNsfw = false)
-        assertEquals(listOf(3L, 4L, 5L, 6L), visible.map { it.id })
+    fun explicitOffDropsOnlyExplicit() {
+        assertEquals(listOf(2L, 3L, 4L, 5L, 6L), visible(Rating.Visibility(explicit = false)))
     }
 
     @Test
-    fun hideNsfwKeepsUnratedAndUnknownRating() {
-        val mixed = listOf(work(1, ""), work(2, "notrated"), work(3, "something else"))
-        assertEquals(3, Rating.filterVisible(mixed, showNsfw = false).size)
+    fun matureOffKeepsExplicit() {
+        // 独立开关：关掉 Mature 不影响 Explicit 的显示
+        assertEquals(listOf(1L, 3L, 4L, 5L, 6L), visible(Rating.Visibility(mature = false)))
     }
 
     @Test
-    fun hideNsfwOnEmptyList() {
-        assertEquals(emptyList<WorkSummary>(), Rating.filterVisible(emptyList(), showNsfw = false))
+    fun notRatedOffDropsNotRatedButKeepsUnknown() {
+        // 无法识别分级的（空串）始终显示：AO3 改版导致解析失效时不至于清空列表
+        assertEquals(listOf(1L, 2L, 3L, 4L, 6L), visible(Rating.Visibility(notRated = false)))
+    }
+
+    @Test
+    fun generalOffLeavesNotRatedAndUnknown() {
+        assertEquals(listOf(1L, 2L, 3L, 5L, 6L), visible(Rating.Visibility(general = false)))
+    }
+
+    @Test
+    fun onlyGeneralOnShowsOnlyGeneral() {
+        val v = Rating.Visibility(explicit = false, mature = false, teen = false, notRated = false)
+        assertEquals(listOf(4L, 6L), visible(v))
+    }
+
+    @Test
+    fun slugInputFollowsSameRules() {
+        val mixed = listOf(work(1, "explicit"), work(2, "teen-audience"), work(3, "notrated"))
+        assertEquals(
+            listOf(2L, 3L),
+            Rating.filterVisible(mixed, Rating.Visibility(explicit = false)).map { it.id },
+        )
+    }
+
+    @Test
+    fun emptyListStaysEmpty() {
+        assertEquals(
+            emptyList<WorkSummary>(),
+            Rating.filterVisible(emptyList(), Rating.Visibility(teen = false)),
+        )
     }
 }

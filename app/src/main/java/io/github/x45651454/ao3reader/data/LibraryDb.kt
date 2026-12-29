@@ -370,50 +370,43 @@ class LibraryDb(context: Context) :
         return true
     }
 
+    @Synchronized
     fun saveDownload(detail: WorkDetail, at: Long = System.currentTimeMillis()) {
-        val dir = downloadDir(detail.id)
-        // 先整体清掉旧文件再重写，避免旧版本章节数更多时残留孤儿文件
-        dir.deleteRecursively()
-        dir.mkdirs()
-        val paths = detail.chapters.mapIndexed { idx, chapter ->
-            val path = chapterRelativePath(detail.id, idx)
-            File(filesDir, path).writeText(chapter.html)
-            path
-        }
-        runInTransaction {
-            writableDatabase.insertWithOnConflict(
-                "downloads", null,
-                ContentValues().apply {
+        replaceChapterFiles(downloadDir(detail.id), detail.chapters) { files ->
+            saveMetadata(files.first(), detail)
+            runInTransaction {
+                val db = writableDatabase
+                db.replaceOrThrow("downloads", null, ContentValues().apply {
                     put("work_id", detail.id)
                     put("title", detail.title)
                     put("author", detail.author)
                     put("downloaded_at", at)
                     put("rating", detail.rating)
-                },
-                SQLiteDatabase.CONFLICT_REPLACE,
-            )
-            writableDatabase.delete("download_chapters", "work_id = ?", arrayOf(detail.id.toString()))
-            detail.chapters.forEachIndexed { idx, chapter ->
-                writableDatabase.insertWithOnConflict(
-                    "download_chapters", null,
-                    ContentValues().apply {
+                })
+                db.delete("download_chapters", "work_id = ?", arrayOf(detail.id.toString()))
+                detail.chapters.forEachIndexed { idx, chapter ->
+                    db.insertOrThrow("download_chapters", null, ContentValues().apply {
                         put("work_id", detail.id)
                         put("idx", idx)
                         put("title", chapter.title)
-                        put("path", paths[idx])
-                    },
-                    SQLiteDatabase.CONFLICT_REPLACE,
-                )
+                        put("path", files[idx].relativeTo(filesDir).invariantSeparatorsPath)
+                    })
+                }
             }
         }
     }
 
-    fun isDownloaded(workId: Long): Boolean =
-        readableDatabase
-            .rawQuery("SELECT 1 FROM downloads WHERE work_id = ?", arrayOf(workId.toString()))
-            .use { it.moveToFirst() }
+    /** 只给仍存在且缺少详情的旧下载补齐资料，不覆盖正文、下载时间和阅读进度。 */
+    @Synchronized
+    fun backfillMetadata(detail: WorkDetail) {
+        val first = readableDatabase.rawQuery(
+            "SELECT path FROM download_chapters WHERE work_id = ? ORDER BY idx LIMIT 1",
+            arrayOf(detail.id.toString()),
+        ).use { if (it.moveToFirst()) File(filesDir, it.getString(0)) else null } ?: return
+        if (first.isFile && !restoreMetadata(first, detail).hasMetadata) saveMetadata(first, detail)
+    }
 
-    /** 只有阅读需要的字段（标题/作者/分级/正文）；标签、统计这些详情页才用，不落盘。 */
+    @Synchronized
     fun downloadedWork(workId: Long): WorkDetail? {
         val head = readableDatabase
             .rawQuery(
@@ -432,6 +425,7 @@ class LibraryDb(context: Context) :
                     while (c.moveToNext()) add(c.getString(0) to c.getString(1))
                 }
             }
+        if (rows.isEmpty()) return null
         // 正文文件可能被手动删掉，缺任何一章都当作未下载，回退到在线加载
         val chapters = rows.map { (title, path) ->
             val file = File(filesDir, path)
@@ -439,7 +433,7 @@ class LibraryDb(context: Context) :
             val html = runCatching { file.readText() }.getOrNull() ?: return null
             Chapter(title, html)
         }
-        return WorkDetail(
+        val work = WorkDetail(
             id = workId,
             title = head.first,
             author = head.second,
@@ -449,8 +443,10 @@ class LibraryDb(context: Context) :
             stats = emptyMap(),
             chapters = chapters,
         )
+        return restoreMetadata(File(filesDir, rows.first().second), work)
     }
 
+    @Synchronized
     fun removeDownload(workId: Long) {
         runInTransaction {
             writableDatabase.delete("download_chapters", "work_id = ?", arrayOf(workId.toString()))

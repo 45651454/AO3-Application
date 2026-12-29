@@ -28,6 +28,8 @@ data class WorkDetail(
     val tags: List<Tag>,
     val stats: Map<String, String>,
     val chapters: List<Chapter>,
+    // 旧版下载没有详情文件。不能用标签是否为空来判断，作品可能本就没有标签。
+    val hasMetadata: Boolean = true,
 )
 
 data class ListingPage(val works: List<WorkSummary>, val nextUrl: String?)

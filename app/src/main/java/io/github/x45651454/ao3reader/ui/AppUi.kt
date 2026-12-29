@@ -28,8 +28,10 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.github.x45651454.ao3reader.data.Rating
 import io.github.x45651454.ao3reader.data.Repo
 import io.github.x45651454.ao3reader.data.ThemeMode
+import io.github.x45651454.ao3reader.data.SearchMode
 
 sealed interface Screen {
     data object Browse : Screen
@@ -90,12 +92,15 @@ private fun screenFromSaveable(value: Any): Screen? = when (value) {
 }
 
 @Composable
-fun AppUi(
+internal fun AppUi(
+    browseModel: BrowseViewModel,
     repo: Repo,
     themeMode: ThemeMode,
+    searchMode: SearchMode,
+    onSearchModeChange: (SearchMode) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
-    showNsfw: Boolean,
-    onShowNsfwChange: (Boolean) -> Unit,
+    ratingVisibility: Rating.Visibility,
+    onRatingVisibilityChange: (Rating.Visibility) -> Unit,
 ) {
     val stack = rememberSaveable(
         stateSaver = listSaver<List<Screen>, Any>(
@@ -105,7 +110,6 @@ fun AppUi(
             },
         ),
     ) { mutableStateOf(listOf(Screen.Browse)) }
-    val browseState = rememberSaveable(saver = BrowseUiStateSaver) { BrowseUiState() }
     // 收藏的标签筛选提升到这层：筛选页（TagFilterScreen）改了它再 pop，
     // 回到书库时列表按新筛选渲染；rememberSaveable 保住旋转/进程重建
     var libTagFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -119,11 +123,13 @@ fun AppUi(
         if (stack.value.size > 1) {
             motion = NavMotion.Back
             stack.value = stack.value.dropLast(1)
+            browseModel.retainTags(stack.value.filterIsInstance<Screen.BrowseTag>().map { it.url }.toSet())
         }
     }
     val switchTo: (Screen) -> Unit = {
         motion = NavMotion.Fade
         stack.value = listOf(it)
+        browseModel.retainTags(emptySet())
     }
     val current = stack.value.last()
 
@@ -176,11 +182,12 @@ fun AppUi(
             ) { screen ->
                 when (screen) {
                     is Screen.Browse -> BrowseScreen(
+                        mode = searchMode,
                         repo = repo,
                         tag = null,
                         onOpenWork = { push(Screen.Detail(it)) },
-                        state = browseState,
-                        showNsfw = showNsfw,
+                        state = remember(browseModel, repo) { browseModel.session(repo, null) },
+                        ratingVisibility = ratingVisibility,
                     )
 
                     is Screen.Library -> LibraryScreen(
@@ -193,22 +200,32 @@ fun AppUi(
                     )
 
                     is Screen.Settings -> SettingsScreen(
+                        searchMode = searchMode,
+                        onSearchModeChange = { newMode ->
+                            if (newMode != searchMode) {
+                                browseModel.session(repo, null).cancel()
+                                onSearchModeChange(newMode)
+                            }
+                        },
                         repo = repo,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
-                        showNsfw = showNsfw,
-                        onShowNsfwChange = onShowNsfwChange,
+                        ratingVisibility = ratingVisibility,
+                        onRatingVisibilityChange = onRatingVisibilityChange,
                     )
 
                     is Screen.BrowseTag -> BrowseScreen(
+                        mode = searchMode,
                         repo = repo,
                         tag = screen,
+                        state = remember(browseModel, repo, screen.url) { browseModel.session(repo, screen.url) },
                         onOpenWork = { push(Screen.Detail(it)) },
                         onBack = pop,
-                        showNsfw = showNsfw,
+                        ratingVisibility = ratingVisibility,
                     )
 
                     is Screen.Detail -> DetailScreen(
+                        useWeb = searchMode == SearchMode.WEB,
                         repo = repo,
                         workId = screen.id,
                         onBack = pop,
@@ -242,6 +259,7 @@ fun AppUi(
                     )
 
                     is Screen.Reader -> ReaderScreen(
+                        useWeb = searchMode == SearchMode.WEB,
                         repo = repo,
                         workId = screen.id,
                         onBack = pop,

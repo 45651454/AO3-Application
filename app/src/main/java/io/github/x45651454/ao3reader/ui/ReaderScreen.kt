@@ -6,14 +6,11 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,9 +26,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.x45651454.ao3reader.App
 import io.github.x45651454.ao3reader.data.AO3_BASE
 import io.github.x45651454.ao3reader.data.Repo
 import io.github.x45651454.ao3reader.data.WorkDetail
@@ -43,15 +42,16 @@ import kotlinx.coroutines.withContext
 import org.jsoup.nodes.Entities
 
 @Composable
-fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
+fun ReaderScreen(repo: Repo, workId: Long, useWeb: Boolean, onBack: () -> Unit) {
     var detail by remember { mutableStateOf<WorkDetail?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<Exception?>(null) }
     var reload by remember { mutableStateOf(0) }
     var ready by remember { mutableStateOf(false) }
     var startFraction by remember { mutableStateOf(0f) }
-    var startDownloaded by remember { mutableStateOf(false) }
+    var downloaded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val dark = LocalDarkTheme.current
+    val appScope = (LocalContext.current.applicationContext as App).applicationScope
 
     val restored = remember { mutableStateOf(false) }
     val lastFraction = remember { mutableStateOf(0f) }
@@ -63,14 +63,15 @@ fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
     // 下次 onPageFinished 后要恢复到的进度：初次进入是历史进度，主题切换重载是当前进度
     val pendingRestoreFraction = remember { mutableStateOf(0f) }
 
-    LaunchedEffect(workId, reload) {
+    val loader = remember(repo, workId, useWeb) { WorkLoader(repo, workId, useWeb) }
+    LaunchedEffect(loader, reload) {
         error = null
         ready = false
         try {
             // 下载过的直接读本地副本，断网也能看
             val local = withContext(Dispatchers.IO) { repo.db.downloadedWork(workId) }
-            val d = local ?: repo.work(workId)
-            startDownloaded = local != null
+            val d = local ?: loader.load()
+            downloaded = local != null
             val existing = withContext(Dispatchers.IO) {
                 val p = repo.db.progressFor(workId)
                 repo.db.recordRead(workId, d.title, d.author, p.coerceAtLeast(0f))
@@ -81,7 +82,7 @@ fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
             ready = true
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            error = e.message ?: "加载失败"
+            error = e
         }
     }
 
@@ -102,7 +103,7 @@ fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
             )
             val loaded = detail
             if (loaded != null) {
-                DownloadButton(repo = repo, detail = loaded, initiallyDownloaded = startDownloaded)
+                DownloadButton(repo, loaded, downloaded) { downloaded = it }
             }
         }
 
@@ -110,14 +111,7 @@ fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
         val err = error
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                err != null -> Column(
-                    Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(err)
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { reload++ }) { Text("重试") }
-                }
+                err != null -> WorkErrorActions(err, workId, Modifier.align(Alignment.Center)) { reload++ }
 
                 d == null || !ready -> CircularProgressIndicator(Modifier.align(Alignment.Center))
 
@@ -134,7 +128,12 @@ fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
                             }
                             webViewRef.value = null
                             if (restored.value && lastFraction.value > 0f) {
-                                runCatching { repo.db.updateProgress(workId, lastFraction.value) }
+                                // dispose 跑在主线程，且组合作用域的协程此刻已被取消：
+                                // 进度落盘交给应用级作用域在 IO 线程完成，既不卡退出动画也不会丢
+                                val fraction = lastFraction.value
+                                appScope.launch {
+                                    runCatching { repo.db.updateProgress(workId, fraction) }
+                                }
                             }
                         }
                     }
@@ -217,6 +216,7 @@ fun ReaderScreen(repo: Repo, workId: Long, onBack: () -> Unit) {
                     )
                 }
             }
+            loader.Browser()
         }
     }
 }

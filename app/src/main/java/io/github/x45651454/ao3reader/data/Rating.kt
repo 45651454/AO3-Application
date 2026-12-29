@@ -31,12 +31,34 @@ object Rating {
     fun isNsfw(rating: String?): Boolean =
         levelOf(rating).let { it == Level.EXPLICIT || it == Level.MATURE }
 
-    /**
-     * 浏览列表的可见性过滤（纯函数）：showNsfw 关闭时去掉 Explicit / Mature 作品，
-     * 开启时原样返回。未分级 / 认不出分级的作品始终保留。
-     */
-    fun filterVisible(works: List<WorkSummary>, showNsfw: Boolean): List<WorkSummary> =
-        if (showNsfw) works else works.filter { !isNsfw(it.rating) }
+    /** 五个分级的独立可见性开关，默认全部显示。 */
+    data class Visibility(
+        val explicit: Boolean = true,
+        val mature: Boolean = true,
+        val teen: Boolean = true,
+        val general: Boolean = true,
+        val notRated: Boolean = true,
+    ) {
+        /** UNKNOWN（解析不出分级）始终显示：若 AO3 改版导致分级解析失效，误隐藏会清空整个列表。 */
+        fun allows(level: Level): Boolean = when (level) {
+            Level.EXPLICIT -> explicit
+            Level.MATURE -> mature
+            Level.TEEN -> teen
+            Level.GENERAL -> general
+            Level.NOT_RATED -> notRated
+            Level.UNKNOWN -> true
+        }
+
+        fun allVisible(): Boolean = explicit && mature && teen && general && notRated
+    }
+
+    /** 浏览列表的可见性过滤（纯函数）：被关掉的分级隐藏，其余原样保留。 */
+    fun filterVisible(works: List<WorkSummary>, visibility: Visibility): List<WorkSummary> =
+        if (visibility.allVisible()) {
+            works
+        } else {
+            works.filter { visibility.allows(levelOf(it.rating)) }
+        }
 
     /** 需要显示徽章时返回徽章文字，否则 null。 */
     fun badgeLabel(rating: String?): String? = when (levelOf(rating)) {

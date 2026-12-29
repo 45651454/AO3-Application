@@ -14,41 +14,57 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.x45651454.ao3reader.data.Repo
 import io.github.x45651454.ao3reader.data.WorkDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * 下载 / 已下载按钮，附带删除下载的确认框。详情页和阅读页共用，摆哪儿由调用方决定。
- * [initiallyDownloaded] 由调用方在加载时查一次传入。
- */
 @Composable
-internal fun DownloadButton(repo: Repo, detail: WorkDetail, initiallyDownloaded: Boolean) {
-    var downloaded by remember(detail.id) { mutableStateOf(initiallyDownloaded) }
-    var downloading by remember { mutableStateOf(false) }
+internal fun DownloadButton(
+    repo: Repo,
+    detail: WorkDetail,
+    downloaded: Boolean,
+    onDownloadedChange: (Boolean) -> Unit,
+) {
+    var busy by remember(detail.id) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    fun changeDownload(save: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (save) repo.db.saveDownload(detail) else repo.db.removeDownload(detail.id)
+                }
+                onDownloadedChange(save)
+                val message = when {
+                    !save -> "已删除下载"
+                    detail.hasMetadata -> "已下载正文和作品详情"
+                    else -> "已下载正文，联网后打开作品可补齐详情"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, if (save) "下载失败，请重试" else "删除失败，请重试", Toast.LENGTH_SHORT).show()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     TextButton(
         onClick = {
-            if (downloaded) {
-                confirmDelete = true
-            } else {
-                scope.launch {
-                    downloading = true
-                    withContext(Dispatchers.IO) { repo.db.saveDownload(detail) }
-                    downloading = false
-                    downloaded = true
-                    Toast.makeText(context, "已下载，可离线阅读", Toast.LENGTH_SHORT).show()
-                }
-            }
+            if (downloaded) confirmDelete = true else changeDownload(true)
         },
-        enabled = !downloading,
+        enabled = !busy,
     ) {
         Text(
             when {
-                downloading -> "下载中…"
+                busy -> if (downloaded) "删除中…" else "下载中…"
                 downloaded -> "已下载"
                 else -> "下载"
             },
@@ -70,11 +86,7 @@ internal fun DownloadButton(repo: Repo, detail: WorkDetail, initiallyDownloaded:
                 TextButton(
                     onClick = {
                         confirmDelete = false
-                        scope.launch {
-                            withContext(Dispatchers.IO) { repo.db.removeDownload(detail.id) }
-                            downloaded = false
-                            Toast.makeText(context, "已删除下载", Toast.LENGTH_SHORT).show()
-                        }
+                        changeDownload(false)
                     },
                 ) { Text("删除") }
             },

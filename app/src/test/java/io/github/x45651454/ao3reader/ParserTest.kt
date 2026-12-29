@@ -2,6 +2,7 @@ package io.github.x45651454.ao3reader
 
 import io.github.x45651454.ao3reader.data.Parser
 import io.github.x45651454.ao3reader.data.Rating
+import io.github.x45651454.ao3reader.data.Repo
 import io.github.x45651454.ao3reader.data.WorkUnavailableException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,8 +13,42 @@ import org.junit.Test
 
 class ParserTest {
 
+    @Test fun webImportAcceptsFullWorkAndRejectsWrongOrPartialPages() {
+        val html = fixture("work_full.html")
+        val id = 91583686L
+        val result = Repo.importWork(id, Repo.workUrl(id), html)
+        assertEquals(Parser.parseWork(html, id), result)
+        assertTrue(result.chapters.size > 1)
+        for (url in listOf(Repo.workUrl(12), "https://example.org/works/$id", "https://archiveofourown.org/works/$id/chapters/1")) {
+            assertThrows(IllegalArgumentException::class.java) { Repo.importWork(id, url, html) }
+        }
+        assertThrows(WorkUnavailableException::class.java) {
+            Repo.importWork(id, Repo.workUrl(id), "<div id='main'>Log in</div>")
+        }
+    }
+
     private fun fixture(name: String): String =
         javaClass.getResourceAsStream("/ao3/$name")!!.bufferedReader(Charsets.UTF_8).readText()
+
+    @Test
+    fun tagFromWorkDetailOpensWorksListing() {
+        val tag = Parser.parseWork(fixture("work_single.html"), 63097L).tags.single()
+        assertEquals("/tags/General%20Audiences/works", Repo.listingUrl(tag.href).encodedPath)
+        val detail = Parser.parseWork(fixture("work_full.html"), 91583686L)
+        for (linkedTag in detail.tags) {
+            assertEquals(linkedTag.href, Repo.listingUrl(linkedTag.href).encodedPath)
+        }
+    }
+
+    @Test
+    fun tagListingPreservesEncodedNameAndFilterOnPagination() {
+        val url = Repo.listingUrl("/tags/%E5%8E%9F%E7%A5%9E*s*Reader/?page=2", "a:b")
+        assertEquals("/tags/%E5%8E%9F%E7%A5%9E*s*Reader/works", url.encodedPath)
+        assertEquals("2", url.queryParameter("page"))
+        assertEquals("a\\:b", url.queryParameter("work_search[query]"))
+        assertEquals(url, Repo.listingUrl(url.toString()))
+        assertEquals("/works/search", Repo.listingUrl("/works/search?commit=Search").encodedPath)
+    }
 
     @Test
     fun parseListingPage() {

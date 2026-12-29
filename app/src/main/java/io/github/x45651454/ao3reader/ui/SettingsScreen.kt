@@ -25,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.x45651454.ao3reader.data.ExportImport
+import io.github.x45651454.ao3reader.data.Rating
 import io.github.x45651454.ao3reader.data.Repo
 import io.github.x45651454.ao3reader.data.ThemeMode
+import io.github.x45651454.ao3reader.data.SearchMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,9 +43,11 @@ private val THEME_LABELS = mapOf(
 fun SettingsScreen(
     repo: Repo,
     themeMode: ThemeMode,
+    searchMode: SearchMode,
+    onSearchModeChange: (SearchMode) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
-    showNsfw: Boolean,
-    onShowNsfwChange: (Boolean) -> Unit,
+    ratingVisibility: Rating.Visibility,
+    onRatingVisibilityChange: (Rating.Visibility) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,21 +117,51 @@ fun SettingsScreen(
             }
         }
 
+        SectionTitle("访问方式")
+        SearchModePicker(searchMode, onSearchModeChange)
+        Text(
+            "内置网页自动导入搜索结果、作品详情和正文。需要验证或确认时会显示网页。系统浏览器仅用于搜索，网页内容不受下方分级过滤限制。",
+            Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodySmall,
+        )
+
         SectionTitle("内容")
-        Row(
+        Text(
+            "按分级控制浏览列表显示哪些作品，五级独立开关，关闭即隐藏。书库中已收藏的内容不受影响。",
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("显示 NSFW 作品", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "关闭后隐藏 Explicit / Mature 分级作品，书库中已收藏的内容不受影响。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(checked = showNsfw, onCheckedChange = onShowNsfwChange)
-        }
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        RatingRow(
+            title = "Explicit（露骨）",
+            detail = "18+，露骨的性或暴力描写",
+            checked = ratingVisibility.explicit,
+            onCheckedChange = { onRatingVisibilityChange(ratingVisibility.copy(explicit = it)) },
+        )
+        RatingRow(
+            title = "Mature（成熟）",
+            detail = "18+，明显的成人内容但非露骨描写",
+            checked = ratingVisibility.mature,
+            onCheckedChange = { onRatingVisibilityChange(ratingVisibility.copy(mature = it)) },
+        )
+        RatingRow(
+            title = "Teen（青少年）",
+            detail = "13+，轻度暴力或暗示性内容",
+            checked = ratingVisibility.teen,
+            onCheckedChange = { onRatingVisibilityChange(ratingVisibility.copy(teen = it)) },
+        )
+        RatingRow(
+            title = "General（全年龄）",
+            detail = "适合所有人",
+            checked = ratingVisibility.general,
+            onCheckedChange = { onRatingVisibilityChange(ratingVisibility.copy(general = it)) },
+        )
+        RatingRow(
+            title = "Not Rated（未分级）",
+            detail = "作者未选择分级——不代表内容安全",
+            checked = ratingVisibility.notRated,
+            onCheckedChange = { onRatingVisibilityChange(ratingVisibility.copy(notRated = it)) },
+        )
 
         SectionTitle("数据")
         BackupAction(
@@ -167,6 +201,29 @@ private fun SectionTitle(text: String) {
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.primary,
     )
+}
+
+@Composable
+private fun RatingRow(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
 }
 
 @Composable
